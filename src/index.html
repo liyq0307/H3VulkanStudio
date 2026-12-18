@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>H3 Studio · MiniMax-H3 本地视频工作台</title>
+  <link rel="icon" href="icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-accent="nebula">
+  <div class="bg-aurora" aria-hidden="true">
+    <i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i>
+    <div class="grid-glow"></div>
+  </div>
+
+  <div id="app">
+    <!-- ======================= TITLEBAR ======================= -->
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-brand" data-tauri-drag-region>
+        <img class="tb-logo" src="icon.png" alt="" draggable="false" />
+        <div class="tb-name" data-tauri-drag-region>H3&nbsp;<span>STUDIO</span></div>
+        <span class="tb-pill">ncnn · vulkan</span>
+      </div>
+      <div class="tb-drag" data-tauri-drag-region></div>
+      <div class="tb-right">
+        <div class="tb-status" id="tb-status"><i class="dot"></i><span id="tb-status-text">就绪</span></div>
+        <div class="win-btns">
+          <button id="win-min" title="最小化" data-icon="minus"></button>
+          <button id="win-max" title="最大化 / 还原" data-icon="max"></button>
+          <button id="win-close" class="close" title="关闭" data-icon="x"></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- ======================= SIDEBAR ======================= -->
+      <aside class="sidebar" id="sidebar" aria-label="主导航">
+        <div class="side-head">
+          <div class="side-label">工作区</div>
+          <button class="side-toggle" id="btn-sidebar-toggle" type="button" title="折叠 / 展开菜单 (Ctrl+B)" aria-label="折叠 / 展开菜单">
+            <span data-icon="panel-left"></span>
+          </button>
+        </div>
+        <nav class="side-nav">
+          <button class="nav-btn active" data-page="studio" type="button" title="创作台">
+            <span class="nav-ico" data-icon="sparkles"></span><span class="nav-text">创作台</span>
+          </button>
+          <button class="nav-btn" data-page="works" type="button" title="作品">
+            <span class="nav-ico" data-icon="film"></span><span class="nav-text">作品</span>
+          </button>
+          <button class="nav-btn" data-page="models" type="button" title="模型库">
+            <span class="nav-ico" data-icon="box"></span><span class="nav-text">模型库</span>
+          </button>
+          <button class="nav-btn" data-page="runtime" type="button" title="运行中心">
+            <span class="nav-ico" data-icon="cpu"></span><span class="nav-text">运行中心</span>
+          </button>
+          <button class="nav-btn" data-page="settings" type="button" title="设置">
+            <span class="nav-ico" data-icon="sliders"></span><span class="nav-text">设置</span>
+          </button>
+        </nav>
+
+        <div class="side-grow"></div>
+
+        <div class="side-card" id="side-card">
+          <div class="side-card-title">运行状态</div>
+          <div class="side-row" id="sc-runtime"><i class="sb-dot" id="sc-rt-dot"></i><span class="side-row-txt" id="sc-rt-text">运行时检测中…</span></div>
+          <div class="side-row" id="sc-model"><i class="sb-dot" id="sc-md-dot"></i><span class="side-row-txt" id="sc-md-text">模型检测中…</span></div>
+        </div>
+
+        <div class="side-foot">
+          <button class="side-about" id="btn-about" type="button" title="关于 H3 Studio">
+            <span class="nav-ico" data-icon="info"></span><span class="nav-text">关于 H3 Studio</span>
+          </button>
+        </div>
+      </aside>
+
+      <main id="main">
+      <!-- ======================= STUDIO ======================= -->
+      <section class="page" id="page-studio">
+        <div class="studio-grid">
+          <!-- composer -->
+          <div class="composer" id="composer">
+            <div class="wf-grid" id="wf-grid">
+              <button class="wf-card active" data-mode="t2va" type="button">
+                <span class="wf-ico" data-icon="sparkles"></span>
+                <span class="wf-name">文生视频</span>
+                <span class="wf-code">T2VA</span>
+                <span class="wf-desc">一句话生成画面与立体声</span>
+              </button>
+              <button class="wf-card" data-mode="fl2va" type="button">
+                <span class="wf-ico" data-icon="layers"></span>
+                <span class="wf-name">首尾帧</span>
+                <span class="wf-code">FL2VA</span>
+                <span class="wf-desc">关键帧之间补出动画与声音</span>
+              </button>
+              <button class="wf-card" data-mode="ref2va" type="button">
+                <span class="wf-ico" data-icon="film"></span>
+                <span class="wf-name">多模态参考</span>
+                <span class="wf-code">REF2VA</span>
+                <span class="wf-desc">图 / 视频 / 音频混合参考</span>
+              </button>
+            </div>
+
+            <!-- prompt -->
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title"><span data-icon="wand"></span> 提示词 <span class="en">PROMPT</span></div>
+                <div class="head-tools">
+                  <span class="hint" id="prompt-count">0 字</span>
+                  <button class="mini-btn" id="btn-sample" type="button"><span data-icon="spark"></span> 示例</button>
+                  <button class="mini-btn" id="btn-clear-prompt" type="button">清空</button>
+                </div>
+              </div>
+              <textarea id="prompt" class="prompt-input" rows="4" spellcheck="false" placeholder="描述你想要的画面、镜头、动作与声音…"></textarea>
+              <div class="prompt-foot">
+                <div class="tag-chips" id="prompt-tags"></div>
+                <div class="hint" id="prompt-hint">支持中文提示词；结构化的英文描述通常更稳定，可点「示例」查看写法。</div>
+              </div>
+            </div>
+
+            <!-- keyframes -->
+            <div class="card hidden" id="card-keyframes">
+              <div class="card-head">
+                <div class="card-title"><span data-icon="layers"></span> 关键帧 <span class="badge" id="kf-count">0</span></div>
+                <div class="head-tools">
+                  <button class="mini-btn" id="btn-seg-toggle" type="button"><span data-icon="chevron-down"></span> 分段设置</button>
+                  <button class="mini-btn" id="btn-add-kf" type="button"><span data-icon="plus"></span> 添加</button>
+                </div>
+              </div>
+              <div class="kf-strip" id="kf-strip"></div>
+              <div class="hint kf-note">按播放顺序排列：首帧 → 中间关键帧 → 尾帧。1 张为单首帧；2 张即首尾帧；3 张以上自动按相邻两张分段。</div>
+              <div class="seg-panel hidden" id="seg-panel">
+                <div class="seg-head">分段设置 <span class="hint">每段可单独设置时长与提示词（留空沿用共享提示词）</span></div>
+                <div id="seg-list"></div>
+              </div>
+              <div class="audio-row">
+                <span class="hint">参考音频（可选，仅 1 个）：</span>
+                <div id="fl-audio-chip"></div>
+                <button class="mini-btn" id="btn-add-fl-audio" type="button"><span data-icon="music"></span> 添加音频</button>
+              </div>
+            </div>
+
+            <!-- references -->
+            <div class="card hidden" id="card-refs">
+              <div class="card-head">
+                <div class="card-title"><span data-icon="layers"></span> 参考素材</div>
+                <div class="head-tools">
+                  <button class="mini-btn" id="btn-add-media" type="button"><span data-icon="plus"></span> 添加素材</button>
+                </div>
+              </div>
+              <div class="ref-group">
+                <div class="ref-group-head">
+                  <span class="rg-label"><span data-icon="image"></span> 图片 <span class="rg-count" id="cnt-image">0 / 9</span></span>
+                  <button class="mini-btn" data-add-ref="image" type="button"><span data-icon="plus"></span> 添加图片</button>
+                </div>
+                <div class="ref-list" id="ref-images"></div>
+              </div>
+              <div class="ref-group">
+                <div class="ref-group-head">
+                  <span class="rg-label"><span data-icon="video"></span> 视频 <span class="rg-count" id="cnt-video">0 / 3</span></span>
+                  <button class="mini-btn" data-add-ref="video" type="button"><span data-icon="plus"></span> 添加视频</button>
+                </div>
+                <div class="ref-list" id="ref-videos"></div>
+              </div>
+              <div class="ref-group">
+                <div class="ref-group-head">
+                  <span class="rg-label"><span data-icon="music"></span> 音频 <span class="rg-count" id="cnt-audio">0 / 3</span></span>
+                  <button class="mini-btn" data-add-ref="audio" type="button"><span data-icon="plus"></span> 添加音频</button>
+                </div>
+                <div class="ref-list" id="ref-audios"></div>
+              </div>
+              <div class="hint">提示词中用 &lt;Picture 1&gt;、&lt;Video 1&gt;、&lt;Audio 1&gt; 指代对应素材，编号按同类型顺序从 1 开始；点上方标签可快速插入。</div>
+            </div>
+
+            <!-- spec -->
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title"><span data-icon="monitor"></span> 画面规格</div>
+                <span class="hint">宽高为 32 的倍数 · 固定 24 fps</span>
+              </div>
+              <div class="res-chips" id="res-chips">
+                <button class="chip" data-w="384" data-h="256" type="button">384×256 <em>极速</em></button>
+                <button class="chip" data-w="640" data-h="352" type="button">640×352 <em>低显存</em></button>
+                <button class="chip active" data-w="832" data-h="480" type="button">832×480 <em>均衡</em></button>
+                <button class="chip" data-w="1280" data-h="736" type="button">1280×736 <em>高清</em></button>
+                <button class="chip" data-w="1920" data-h="1088" type="button">1920×1088 <em>全高清</em></button>
+                <button class="chip" data-w="1024" data-h="1024" type="button">1024×1024 <em>方屏</em></button>
+                <button class="chip" data-w="768" data-h="768" type="button">768×768 <em>方屏</em></button>
+              </div>
+              <div class="field-row">
+                <div class="num-field"><label>宽</label><input id="f-width" type="number" min="32" max="4096" step="32" value="832" /><span class="suffix">px</span></div>
+                <span class="x-sep">×</span>
+                <div class="num-field"><label>高</label><input id="f-height" type="number" min="32" max="4096" step="32" value="480" /><span class="suffix">px</span></div>
+                <span class="hint" id="res-meta">16:9 · 0.40 MP</span>
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-head"><label>时长</label><span class="slider-val" id="frames-val">124 帧 · 5.17 秒</span></div>
+                <input type="range" id="f-frames" min="0" max="19" step="1" value="6" />
+                <div class="range-scale"><span>0.92s</span><span>7.42s</span><span>14.38s</span></div>
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-head"><label>调度点数 <code>-l</code></label><span class="slider-val" id="steps-val">50 点 · 49 次 DiT 前向</span></div>
+                <div class="slider-row">
+                  <input type="range" id="f-steps" min="2" max="50" step="1" value="50" />
+                  <div class="quick-chips" id="step-chips">
+                    <button class="chip xs" data-steps="2" type="button">2</button>
+                    <button class="chip xs" data-steps="6" type="button">6</button>
+                    <button class="chip xs" data-steps="17" type="button">17</button>
+                    <button class="chip xs" data-steps="50" type="button">50</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="field-row seed-row">
+                <div class="num-field wide"><label>种子 <code>-r</code></label><input id="f-seed" type="number" min="0" step="1" value="42" /></div>
+                <button class="mini-btn" id="btn-dice" type="button"><span data-icon="dice"></span> 随机</button>
+                <span class="hint">相同种子 + 参数可复现画面</span>
+              </div>
+            </div>
+
+            <!-- advanced -->
+            <div class="card adv-card" id="adv-card">
+              <button class="adv-head" id="adv-toggle" type="button">
+                <span class="card-title"><span data-icon="sliders"></span> 高级参数</span>
+                <span class="adv-summary" id="adv-summary">GPU 自动 · rough 0 · 预算自动</span>
+                <span class="chev" data-icon="chevron-down"></span>
+              </button>
+              <div class="adv-body hidden" id="adv-body">
+                <div class="adv-grid">
+                  <div class="adv-item">
+                    <label>显卡序号 <code>-g</code></label>
+                    <select id="f-gpu" class="select"></select>
+                  </div>
+                  <div class="adv-item">
+                    <label>输出格式（扩展名决定编码）</label>
+                    <div class="seg-ctl" id="fmt-ctl">
+                      <button type="button" data-fmt="webm" class="active">.webm 有损</button>
+                      <button type="button" data-fmt="mkv">.mkv 无损</button>
+                    </div>
+                  </div>
+                  <div class="adv-item full">
+                    <label>Rough K/V 复用 <code>--rough-mode</code></label>
+                    <div class="seg-ctl" id="rough-ctl">
+                      <button type="button" data-rough="0" class="active">0 精确</button>
+                      <button type="button" data-rough="1">1 复用文本</button>
+                      <button type="button" data-rough="2">2 复用参考</button>
+                      <button type="button" data-rough="3">3 冻结</button>
+                    </div>
+                    <div class="hint" id="rough-hint">0 精确（默认）：每步完整 DiT 前向。1 / 2 / 3 复用 K/V，约省 12%–24%，但会改变动作与声音。</div>
+                  </div>
+                  <div class="adv-item">
+                    <label>KV 缓存上限 <code>--kv-cache-mib</code></label>
+                    <div class="num-field"><input id="f-kv" type="number" min="256" step="256" value="6144" /><span class="suffix">MiB</span></div>
+                  </div>
+                  <div class="adv-item">
+                    <label>输出文件名（可选）</label>
+                    <div class="row"><input id="f-outname" class="text-input" type="text" placeholder="留空自动：h3-模式-时间戳" /><span class="hint" id="outname-ext">.webm</span></div>
+                  </div>
+                  <div class="adv-item">
+                    <label>RAM 预算 <code>--ram-budget</code></label>
+                    <div class="row"><div class="num-field"><input id="f-ram" type="number" min="0" step="512" value="0" /><span class="suffix">MiB</span></div><span class="hint">0 = 自动</span></div>
+                  </div>
+                  <div class="adv-item">
+                    <label>VRAM 预算 <code>--vram-budget</code></label>
+                    <div class="row"><div class="num-field"><input id="f-vram" type="number" min="0" step="512" value="0" /><span class="suffix">MiB</span></div><span class="hint">0 = 自动</span></div>
+                  </div>
+                  <div class="adv-item full">
+                    <div class="row">
+                      <button class="mini-btn" id="btn-auto-budget" type="button"><span data-icon="gauge"></span> 按当前空闲填入建议预算</button>
+                      <span class="hint" id="budget-hint">VRAM = 空闲 − 512 MiB；RAM = 可用 − 4096 MiB（下限 4096）</span>
+                    </div>
+                  </div>
+                  <div class="adv-item hidden" data-ref-only>
+                    <label>参考图短边 <code>--reference-short-edge</code></label>
+                    <div class="row"><div class="num-field"><input id="f-ref-edge" type="number" min="32" max="4096" step="32" value="512" /><span class="suffix">px</span></div><span class="hint">16 GB 卡建议 512</span></div>
+                  </div>
+                  <div class="adv-item hidden" data-ref-video-only>
+                    <label>参考视频短边 <code>--reference-video-short-edge</code></label>
+                    <div class="row"><div class="num-field"><input id="f-refv-edge" type="number" min="32" max="768" step="32" value="768" /><span class="suffix">px</span></div></div>
+                  </div>
+                  <div class="adv-item full">
+                    <label>LoRA 适配器 <code>--lora</code> <span class="hint">挂加速 LoRA 会按文件名自动填入步数</span></label>
+                    <div class="lora-list" id="lora-list"></div>
+                    <div class="row">
+                      <button class="mini-btn" id="btn-add-lora" type="button"><span data-icon="plus"></span> 添加 LoRA</button>
+                      <span class="hint">由发布方提供的 .safetensors；建议放在 h3 同级 loras\ 目录</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- launch bar -->
+            <div class="launch-bar" id="launch-bar">
+              <div class="launch-info" id="launch-info">—</div>
+              <div class="launch-actions">
+                <button class="btn ghost" id="btn-estimate" type="button"><span data-icon="gauge"></span> 估算显存</button>
+                <button class="btn primary lg" id="btn-run" type="button"><span data-icon="zap"></span><span id="btn-run-label">开始创作</span></button>
+              </div>
+              <div class="launch-progress"><i id="launch-progress-bar"></i></div>
+            </div>
+          </div>
+
+          <!-- stage column -->
+          <div class="stage-col">
+            <div class="stage-card" id="stage-card">
+              <div class="stage-head">
+                <div class="stage-title"><span class="live-dot"></span> 放映厅 <span class="stage-sub" id="stage-sub">等待创作</span></div>
+                <div class="stage-chips" id="stage-chips"></div>
+              </div>
+              <div class="stage-body" id="stage-body"></div>
+              <div class="stage-foot" id="stage-foot"></div>
+            </div>
+
+            <div class="console-card" id="console-card">
+              <div class="console-head">
+                <div class="console-tabs">
+                  <button class="ctab active" data-tab="log" type="button">运行日志</button>
+                  <button class="ctab" data-tab="cmd" type="button">命令行</button>
+                </div>
+                <div class="console-tools">
+                  <label class="auto-scroll"><input type="checkbox" id="auto-scroll" checked /> 自动滚动</label>
+                  <button class="mini-btn" id="btn-copy-console" type="button"><span data-icon="copy"></span> 复制</button>
+                  <button class="mini-btn" id="btn-toggle-console" type="button" title="展开 / 收起"><span data-icon="chevron-down"></span></button>
+                </div>
+              </div>
+              <div class="console-body">
+                <pre id="log-view" class="log-view"><span class="log-empty">运行日志会在这里实时滚动显示…</span></pre>
+                <pre id="cmd-view" class="log-view hidden"><span class="log-empty">填写提示词后，这里会生成完整命令行。</span></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= WORKS ======================= -->
+      <section class="page hidden" id="page-works">
+        <div class="page-pad">
+          <div class="page-head">
+            <div>
+              <h1>作品库</h1>
+              <p class="page-sub" id="works-sub">0 件作品</p>
+            </div>
+            <div class="page-tools">
+              <div class="filter-pills" id="works-filters">
+                <button class="pill active" data-filter="all" type="button">全部</button>
+                <button class="pill" data-filter="t2va" type="button">T2VA</button>
+                <button class="pill" data-filter="fl2va" type="button">FL2VA</button>
+                <button class="pill" data-filter="ref2va" type="button">Ref2VA</button>
+              </div>
+              <button class="btn ghost" id="btn-open-output" type="button"><span data-icon="folder"></span> 输出目录</button>
+              <button class="btn ghost danger" id="btn-clear-history" type="button"><span data-icon="trash"></span> 清空记录</button>
+            </div>
+          </div>
+          <div class="works-grid" id="works-grid"></div>
+          <div class="empty-state hidden" id="works-empty">
+            <div class="es-ico" data-icon="film"></div>
+            <h3>还没有作品</h3>
+            <p>在创作台写下第一段提示词，生成的视频与声音会自动归档到这里。</p>
+            <button class="btn primary" id="btn-empty-go" type="button"><span data-icon="sparkles"></span> 前往创作台</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= MODELS (模型库) ======================= -->
+      <section class="page hidden" id="page-models">
+        <div class="page-pad">
+          <div class="page-head">
+            <div>
+              <h1>模型库</h1>
+              <p class="page-sub">MiniMax-H3 权重、能力矩阵与下载指南</p>
+            </div>
+            <button class="btn ghost" id="btn-refresh-models" type="button"><span data-icon="refresh"></span> 重新检测</button>
+          </div>
+          <div class="models-grid" id="models-grid"></div>
+        </div>
+      </section>
+
+      <!-- ======================= RUNTIME (运行中心) ======================= -->
+      <section class="page hidden" id="page-runtime">
+        <div class="page-pad">
+          <div class="page-head">
+            <div>
+              <h1>运行中心</h1>
+              <p class="page-sub">h3-ncnn-vulkan 推理运行时、硬件与磁盘状态</p>
+            </div>
+            <button class="btn ghost" id="btn-refresh-runtime" type="button"><span data-icon="refresh"></span> 重新检测</button>
+          </div>
+          <div class="models-grid" id="runtime-grid"></div>
+        </div>
+      </section>
+
+      <!-- ======================= SETTINGS ======================= -->
+      <section class="page hidden" id="page-settings">
+        <div class="page-pad">
+          <div class="page-head">
+            <div>
+              <h1>设置</h1>
+              <p class="page-sub">路径、外观与默认行为</p>
+            </div>
+            <button class="btn primary" id="btn-save-settings" type="button"><span data-icon="check"></span> 保存设置</button>
+          </div>
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-head"><div class="card-title"><span data-icon="folder"></span> 路径</div></div>
+              <div class="set-block">
+                <label>h3-ncnn-vulkan 可执行文件</label>
+                <div class="set-row">
+                  <input class="text-input mono" id="s-exe" type="text" placeholder="留空 = 自动探测（程序目录 / runtime）" />
+                  <button class="mini-btn" id="s-exe-pick" type="button"><span data-icon="folder"></span> 选择 exe</button>
+                  <button class="mini-btn" id="s-exe-dir" type="button">所在文件夹</button>
+                  <button class="mini-btn" id="s-exe-auto" type="button" title="清空并自动探测">自动</button>
+                </div>
+                <div class="hint">提示：h3 使用 ANSI 文件接口，程序与模型请放在纯英文路径下；中文路径会尝试自动转换为 8.3 短名。</div>
+              </div>
+              <div class="set-block">
+                <label>模型目录（models/h3，含 processor / text_encoder / vae / audio_vae / transformer）</label>
+                <div class="set-row">
+                  <input class="text-input mono" id="s-model" type="text" placeholder="留空 = <程序目录>\models\h3" />
+                  <button class="mini-btn" id="s-model-pick" type="button"><span data-icon="folder"></span> 选择</button>
+                </div>
+              </div>
+              <div class="set-block">
+                <label>输出目录</label>
+                <div class="set-row">
+                  <input class="text-input mono" id="s-output" type="text" placeholder="留空 = 程序目录\outputs" />
+                  <button class="mini-btn" id="s-output-pick" type="button"><span data-icon="folder"></span> 选择</button>
+                </div>
+              </div>
+              <div class="set-block">
+                <label>权重分页临时目录 <code>H3_WEIGHT_TMPDIR</code></label>
+                <div class="set-row">
+                  <input class="text-input mono" id="s-tmp" type="text" placeholder="留空 = 不设置（使用系统默认 TEMP）" />
+                  <button class="mini-btn" id="s-tmp-pick" type="button"><span data-icon="folder"></span> 选择</button>
+                </div>
+                <div class="hint">模型权重按需分页时需要此目录有数十 GiB 可用空间，建议指向 SSD。</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div class="card-title"><span data-icon="palette"></span> 外观</div></div>
+              <div class="set-block">
+                <label>强调色</label>
+                <div class="swatches" id="accent-swatches">
+                  <button class="swatch active" data-accent="nebula" title="星云 · 紫蓝青" type="button"></button>
+                  <button class="swatch" data-accent="ember" title="熔岩 · 橙粉" type="button"></button>
+                  <button class="swatch" data-accent="mint" title="极光 · 薄荷青" type="button"></button>
+                  <button class="swatch" data-accent="gold" title="鎏金 · 琥珀" type="button"></button>
+                </div>
+              </div>
+              <div class="switch-row">
+                <div><div style="font-size:12.5px;font-weight:600;">减少动态效果</div><div class="hint">关闭背景极光流动与过渡动画</div></div>
+                <button class="switch" id="s-reduce-motion" type="button"></button>
+              </div>
+              <div class="switch-row">
+                <div><div style="font-size:12.5px;font-weight:600;">完成后保留日志</div><div class="hint">任务结束后日志控制台保持展开</div></div>
+                <button class="switch on" id="s-keep-log" type="button"></button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><div class="card-title"><span data-icon="box"></span> 默认行为</div></div>
+              <div class="set-block">
+                <label>默认输出格式</label>
+                <div class="seg-ctl" id="s-format">
+                  <button type="button" data-fmt="webm" class="active">.webm 有损（VP9 + Opus）</button>
+                  <button type="button" data-fmt="mkv">.mkv 无损（VP9 RGB + PCM）</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      </main>
+    </div>
+
+    <!-- ======================= STATUS BAR ======================= -->
+    <footer class="statusbar">
+      <div class="sb-left">
+        <div class="sb-item" id="sb-runtime"><i class="sb-dot"></i><span class="sb-label">运行时检测中…</span></div>
+        <div class="sb-item" id="sb-model"><i class="sb-dot"></i><span class="sb-label">模型检测中…</span></div>
+      </div>
+      <div class="sb-right">
+        <div class="sb-item" id="sb-gpu" title="显卡与显存"><span data-icon="cpu"></span><span class="sb-strong" id="sb-gpu-text">—</span></div>
+        <div class="sb-item" title="系统内存"><span>RAM</span><span class="mini-meter"><i id="sb-ram-meter" style="width:0%"></i></span><span class="sb-strong" id="sb-ram-text">—</span></div>
+        <div class="sb-item" title="输出目录所在磁盘可用空间"><span data-icon="hard-drive"></span><span class="sb-strong" id="sb-disk-text">—</span></div>
+        <div class="sb-item sb-strong" id="sb-version">v1.0.0</div>
+      </div>
+    </footer>
+  </div>
+
+  <div id="modal-root" class="modal-root hidden"></div>
+  <div id="toast-root" class="toast-root"></div>
+
+  <script src="mock-tauri.js"></script>
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

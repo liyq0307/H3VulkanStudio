@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "H3Studio",
+  "version": "1.0.0",
+  "identifier": "com.h3studio.desktop",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "H3 Studio · MiniMax-H3 本地视频工作台",
+        "width": 1380,
+        "height": 880,
+        "minWidth": 1060,
+        "minHeight": 660,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": false,
+        "dragDropEnabled": true,
+        "theme": "Dark"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "../models/h3/README.txt": "models/h3/README.txt",
+      "../models/h3/processor/说明.txt": "models/h3/processor/说明.txt",
+      "../models/h3/text_encoder/说明.txt": "models/h3/text_encoder/说明.txt",
+      "../models/h3/vae/说明.txt": "models/h3/vae/说明.txt",
+      "../models/h3/audio_vae/说明.txt": "models/h3/audio_vae/说明.txt",
+      "../models/h3/transformer/说明.txt": "models/h3/transformer/说明.txt",
+      "../runtime/README.txt": "runtime/README.txt",
+      "../outputs/README.txt": "outputs/README.txt"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "shortDescription": "MiniMax-H3 ncnn Vulkan 本地视频工作台",
+    "longDescription": "H3 Studio — 基于 Rust + Tauri 2 的 MiniMax-H3 本地视频与音频生成工作台，封装 h3-ncnn-vulkan CLI（T2VA / FL2VA / Ref2VA）。"
+  }
+}

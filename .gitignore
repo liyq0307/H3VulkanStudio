@@ -1,0 +1,33 @@
+# Rust / Tauri
+/src-tauri/target/
+/src-tauri/gen/
+# 打包直接引用项目根 models，不维护 resources 副本
+/src-tauri/resources/
+
+# 日志与临时产物
+*.log
+/docs/*.log
+/docs/_*.png
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# ===== 默认存储目录：目录骨架入库，实际内容不入库 =====
+# 模型权重（体积巨大）不入库，但保留 models/h3 骨架与占位说明文件
+/models/**
+!/models/h3/
+!/models/h3/README.txt
+!/models/h3/*/
+!/models/h3/*/说明.txt
+
+# 运行时与输出：只保留目录骨架（README 占位），其余内容忽略
+/runtime/**
+!/runtime/
+!/runtime/README.txt
+/outputs/**
+!/outputs/
+!/outputs/README.txt

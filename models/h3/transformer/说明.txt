@@ -1,0 +1,1 @@
+DiT 扩散主干：生成核心（体积最大）。把 h3-ncnn 模型仓库 transformer\ 目录下的内容（含 fl2va\、ref2va\ 子目录）放入本目录。
