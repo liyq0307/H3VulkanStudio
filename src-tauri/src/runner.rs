@@ -211,17 +211,24 @@ fn prepare(
     };
     let log_path = paths.logs_dir.join(log_name);
 
-    // Environment variables for the child (inherited from us).
+    // 权重分页临时目录：设置里留空时默认用便携根目录的 tmp\（引擎分页权重会写入数十 GiB 临时文件）
     let tmp_raw = settings.tmp_dir.trim().to_string();
-    if tmp_raw.is_empty() {
-        std::env::remove_var("H3_WEIGHT_TMPDIR");
+    let tmp_dir = if tmp_raw.is_empty() {
+        paths.tmp_dir.clone()
     } else {
-        let tmp_dir = PathBuf::from(&tmp_raw);
-        let _ = fs::create_dir_all(&tmp_dir);
-        let tmp_ascii = settings::ascii_path(&tmp_dir)?;
-        std::env::set_var("H3_WEIGHT_TMPDIR", &tmp_ascii);
-        std::env::set_var("TEMP", &tmp_ascii);
-        std::env::set_var("TMP", &tmp_ascii);
+        PathBuf::from(&tmp_raw)
+    };
+    let _ = fs::create_dir_all(&tmp_dir);
+    match settings::ascii_path(&tmp_dir) {
+        Ok(tmp_ascii) => {
+            std::env::set_var("H3_WEIGHT_TMPDIR", &tmp_ascii);
+            std::env::set_var("TEMP", &tmp_ascii);
+            std::env::set_var("TMP", &tmp_ascii);
+        }
+        Err(_) => {
+            // 无法转成 ASCII 路径时退回引擎默认行为，不阻断运行
+            std::env::remove_var("H3_WEIGHT_TMPDIR");
+        }
     }
 
     Ok(Prepared {
@@ -394,8 +401,18 @@ fn run_waiter(
     out_path: PathBuf,
     log_path: PathBuf,
 ) {
-    let code = winutil::wait_process(process);
+    // 任务运行期间阻止系统自动睡眠/休眠：分页模式一次生成可能十余小时，系统睡眠后
+    // Vulkan 设备上下文会丢失，唤醒后必然 vkQueueSubmit/vkWaitForFences failed -4。
+    // （注意：合盖等用户主动睡眠仍由系统电源设置决定，不受此影响。）
+    winutil::prevent_sleep(true);
+    // 等进程结束的同时每 2 秒裁剪一次工作集：磁盘分页会 mmap 数十 GiB 权重临时文件，
+    // 不裁剪的话脏页会一路涨满物理内存（「内存爆掉」）。
+    while !winutil::wait_process_timeout(process, 2000) {
+        winutil::trim_working_set(process);
+    }
+    let code = winutil::last_exit_code(process);
     let finished = chrono::Local::now().timestamp_millis();
+    winutil::prevent_sleep(false);
     let mut data = state.data.lock().unwrap();
     let run = &mut data.run;
     if run.process == process && run.process != 0 {

@@ -31,3 +31,6 @@ Thumbs.db
 /outputs/**
 !/outputs/
 !/outputs/README.txt
+/tmp/**
+!/tmp/
+!/tmp/README.txt

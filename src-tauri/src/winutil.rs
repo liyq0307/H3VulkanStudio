@@ -22,8 +22,8 @@ mod win {
     };
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows_sys::Win32::System::Threading::{
-        CreateProcessA, GetExitCodeProcess, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
-        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOA,
+        CreateProcessW, GetExitCodeProcess, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
+        PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -77,9 +77,14 @@ mod win {
         }
     }
 
-    /// Spawn a process with a raw UTF-8 ANSI command line (h3 treats argv as UTF-8),
-    /// stdout+stderr redirected to `log_path`, killed with its job on close.
-    /// Returns (process handle, job handle).
+    /// Spawn a process with a Unicode (UTF-16) command line, stdout+stderr redirected to
+    /// `log_path`, killed with its job on close.
+    ///
+    /// Must use `CreateProcessW`: h3-ncnn-vulkan is built with a narrow `main()` and receives
+    /// argv in the system ANSI code page (GBK on zh-CN). Passing UTF-8 bytes through
+    /// `CreateProcessA` makes Windows decode those bytes as ANSI, which mangles non-ASCII
+    /// characters (e.g. Chinese prompts) and can swallow following delimiters, shifting
+    /// arguments so flags like `-o` end up inside the prompt token.
     pub fn spawn_process(
         exe_ascii: &str,
         cmdline_utf8: &str,
@@ -124,23 +129,21 @@ mod win {
             )
         };
 
-        let mut si: STARTUPINFOA = unsafe { std::mem::zeroed() };
-        si.cb = std::mem::size_of::<STARTUPINFOA>() as u32;
+        let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdOutput = hlog;
         si.hStdError = hlog;
         si.hStdInput = if hnul == INVALID_HANDLE_VALUE { 0 } else { hnul };
 
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        let mut app: Vec<u8> = exe_ascii.as_bytes().to_vec();
-        app.push(0);
-        let mut cmd: Vec<u8> = cmdline_utf8.as_bytes().to_vec();
-        cmd.push(0);
-        let mut cwd: Vec<u8> = cwd_ascii.as_bytes().to_vec();
-        cwd.push(0);
+        let app = wide(exe_ascii);
+        // CreateProcessW may write to the command-line buffer.
+        let mut cmd = wide(cmdline_utf8);
+        let cwd = wide(cwd_ascii);
 
         let ok = unsafe {
-            CreateProcessA(
+            CreateProcessW(
                 app.as_ptr(),
                 cmd.as_mut_ptr(),
                 std::ptr::null(),
@@ -233,6 +236,37 @@ mod win {
             }
         }
     }
+
+    /// 把子进程的工作集（Working Set）裁剪到最小：h3-ncnn-vulkan 的磁盘分页模式会把
+    /// 权重临时文件整块 mmap 进内存，脏页在写回完成前会一直计入进程工作集，导致物理内存
+    /// 被吃满。裁剪后这些页转入系统文件缓存（standby），既保留可快速重读的缓存，又能被
+    /// 系统在需要时随时回收，不会把内存撑爆。
+    pub fn trim_working_set(process: isize) {
+        if process != 0 {
+            unsafe {
+                windows_sys::Win32::System::Threading::SetProcessWorkingSetSize(
+                    process as HANDLE,
+                    usize::MAX,
+                    usize::MAX,
+                );
+            }
+        }
+    }
+
+    /// 在调用线程上开启/关闭「阻止系统自动睡眠」（ES_CONTINUOUS | ES_SYSTEM_REQUIRED）。
+    /// 线程退出后系统自动失效，所以放在 run_waiter 线程里配对调用即可。
+    pub fn prevent_sleep(on: bool) {
+        use windows_sys::Win32::System::Power::{
+            SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+        };
+        unsafe {
+            if on {
+                SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+            } else {
+                SetThreadExecutionState(ES_CONTINUOUS);
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -267,6 +301,8 @@ mod stub {
     pub fn wait_process_timeout(_p: isize, _ms: u32) -> bool {
         true
     }
+    pub fn trim_working_set(_p: isize) {}
+    pub fn prevent_sleep(_on: bool) {}
     pub fn terminate(_p: isize, _j: isize) {}
     pub fn close(_h: isize) {}
 }

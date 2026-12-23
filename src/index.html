@@ -268,8 +268,8 @@
                   </div>
                   <div class="adv-item full">
                     <div class="row">
-                      <button class="mini-btn" id="btn-auto-budget" type="button"><span data-icon="gauge"></span> 按当前空闲填入建议预算</button>
-                      <span class="hint" id="budget-hint">VRAM = 空闲 − 512 MiB；RAM = 可用 − 4096 MiB（下限 4096）</span>
+                      <button class="mini-btn" id="btn-auto-budget" type="button"><span data-icon="gauge"></span> 按官方磁盘流式预算表填入</button>
+                      <span class="hint" id="budget-hint">显存 ≤ 8 GB 时会自动按官方 README「磁盘权重流式」预算表填好；预算越大越多权重常驻、越快</span>
                     </div>
                   </div>
                   <div class="adv-item hidden" data-ref-only>
@@ -432,10 +432,10 @@
               <div class="set-block">
                 <label>权重分页临时目录 <code>H3_WEIGHT_TMPDIR</code></label>
                 <div class="set-row">
-                  <input class="text-input mono" id="s-tmp" type="text" placeholder="留空 = 不设置（使用系统默认 TEMP）" />
+                  <input class="text-input mono" id="s-tmp" type="text" placeholder="留空 = 程序目录下 tmp 文件夹" />
                   <button class="mini-btn" id="s-tmp-pick" type="button"><span data-icon="folder"></span> 选择</button>
                 </div>
-                <div class="hint">模型权重按需分页时需要此目录有数十 GiB 可用空间，建议指向 SSD。</div>
+                <div class="hint">模型权重按需分页时需要此目录有数十 GiB 可用空间；留空即用程序目录下 tmp，建议把程序放在空间充足的 SSD 上。</div>
               </div>
             </div>
 

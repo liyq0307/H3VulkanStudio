@@ -13,6 +13,8 @@ pub struct AppPaths {
     pub logs_dir: PathBuf,
     pub runtime_dir: PathBuf,
     pub downloads_dir: PathBuf,
+    /// 权重分页临时目录默认值：便携根目录\tmp（H3_WEIGHT_TMPDIR 留空时使用）
+    pub tmp_dir: PathBuf,
     /// 未自定义模型目录时的默认模型目录（便携根目录\models\h3），启动时预建
     pub default_models_dir: Option<PathBuf>,
     pub settings_file: PathBuf,
@@ -35,6 +37,8 @@ impl AppPaths {
         // 运行时默认放在便携根目录下的 runtime\，与 exe 自动探测顺序保持一致
         let runtime_dir = portable_root.join("runtime");
         let downloads_dir = app_data_dir.join("downloads");
+    // 权重分页临时目录：默认放在便携根目录的 tmp\（引擎分页权重时会生成数十 GiB 临时文件，别落在系统盘）
+    let tmp_dir = portable_root.join("tmp");
         // 未自定义模型目录时，默认模型目录 = 便携根目录\models\h3，启动时预建骨架
         let default_models_dir = if settings.model_dir.trim().is_empty() {
             Some(portable_root.join("models").join("h3"))
@@ -52,6 +56,7 @@ impl AppPaths {
             logs_dir,
             runtime_dir,
             downloads_dir,
+            tmp_dir,
             default_models_dir,
             settings_file,
             history_file,
@@ -64,6 +69,7 @@ impl AppPaths {
         let _ = fs::create_dir_all(&self.logs_dir);
         let _ = fs::create_dir_all(&self.runtime_dir);
         let _ = fs::create_dir_all(&self.downloads_dir);
+        let _ = fs::create_dir_all(&self.tmp_dir);
         // 预建默认模型目录骨架：models\h3 及五个子目录（空目录不占空间，让用户一眼知道模型放哪）
         if let Some(models_h3) = &self.default_models_dir {
             if fs::create_dir_all(models_h3).is_ok() {

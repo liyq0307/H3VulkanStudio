@@ -8,7 +8,165 @@ use std::process::{Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn vulkan_devices_enumerate() {
+        let names = super::vk::device_names();
+        println!("vulkan devices: {:?}", names);
+        let s = super::system_info(std::path::Path::new("."), std::path::Path::new("."));
+        println!("system gpus: {:?}", s.gpus);
+        assert!(s.ram_total_mib > 0);
+    }
+}
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Raw Vulkan loader calls to enumerate physical devices in the exact order
+/// `h3-ncnn-vulkan` sees them, so the `-g N` index shown in the UI is correct.
+/// (`nvidia-smi` indices only cover NVIDIA cards and do not match Vulkan device
+/// order when an integrated GPU is also present.)
+#[cfg(windows)]
+mod vk {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0;
+    const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
+    const VK_API_VERSION_1_0: u32 = 1 << 22;
+
+    #[repr(C)]
+    struct VkApplicationInfo {
+        s_type: u32,
+        p_next: *const c_void,
+        p_application_name: *const u8,
+        application_version: u32,
+        p_engine_name: *const u8,
+        engine_version: u32,
+        api_version: u32,
+    }
+
+    #[repr(C)]
+    struct VkInstanceCreateInfo {
+        s_type: u32,
+        p_next: *const c_void,
+        flags: u32,
+        p_application_info: *const VkApplicationInfo,
+        enabled_layer_count: u32,
+        pp_enabled_layer_names: *const *const u8,
+        enabled_extension_count: u32,
+        pp_enabled_extension_names: *const *const u8,
+    }
+
+    #[repr(C)]
+    struct VkPhysicalDeviceProperties {
+        api_version: u32,
+        driver_version: u32,
+        vendor_id: u32,
+        device_id: u32,
+        device_type: u32,
+        device_name: [u8; 256],
+        _rest: [u8; 2048],
+    }
+
+    type FnCreateInstance = unsafe extern "system" fn(
+        *const VkInstanceCreateInfo,
+        *const c_void,
+        *mut *mut c_void,
+    ) -> i32;
+    type FnEnumerate =
+        unsafe extern "system" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
+    type FnGetProps = unsafe extern "system" fn(*mut c_void, *mut VkPhysicalDeviceProperties);
+    type FnDestroy = unsafe extern "system" fn(*mut c_void, *const c_void);
+
+    pub fn device_names() -> Vec<String> {
+        unsafe {
+            let lib_name: Vec<u16> = "vulkan-1.dll\0".encode_utf16().collect();
+            let lib: HMODULE = LoadLibraryW(lib_name.as_ptr());
+            if lib == 0 {
+                return Vec::new();
+            }
+            let load = |name: &[u8]| -> Option<unsafe extern "system" fn() -> isize> {
+                GetProcAddress(lib, name.as_ptr())
+            };
+            let mut out: Vec<String> = Vec::new();
+
+            'body: {
+                let (Some(p_create), Some(p_enum), Some(p_props), Some(p_destroy)) = (
+                    load(b"vkCreateInstance\0"),
+                    load(b"vkEnumeratePhysicalDevices\0"),
+                    load(b"vkGetPhysicalDeviceProperties\0"),
+                    load(b"vkDestroyInstance\0"),
+                ) else {
+                    break 'body;
+                };
+                let create: FnCreateInstance = std::mem::transmute(p_create);
+                let enumerate: FnEnumerate = std::mem::transmute(p_enum);
+                let get_props: FnGetProps = std::mem::transmute(p_props);
+                let destroy: FnDestroy = std::mem::transmute(p_destroy);
+
+                let app = VkApplicationInfo {
+                    s_type: VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                    p_next: null(),
+                    p_application_name: b"H3Studio\0".as_ptr(),
+                    application_version: 1,
+                    p_engine_name: b"H3Studio\0".as_ptr(),
+                    engine_version: 1,
+                    api_version: VK_API_VERSION_1_0,
+                };
+                let ci = VkInstanceCreateInfo {
+                    s_type: VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                    p_next: null(),
+                    flags: 0,
+                    p_application_info: &app,
+                    enabled_layer_count: 0,
+                    pp_enabled_layer_names: null(),
+                    enabled_extension_count: 0,
+                    pp_enabled_extension_names: null(),
+                };
+                let mut inst: *mut c_void = null_mut();
+                if create(&ci, null(), &mut inst) != 0 || inst.is_null() {
+                    break 'body;
+                }
+                let mut count: u32 = 0;
+                let r = enumerate(inst, &mut count, null_mut());
+                if (r != 0 && r != 5) || count == 0 {
+                    destroy(inst, null());
+                    break 'body;
+                }
+                let mut devs: Vec<*mut c_void> = vec![null_mut(); count as usize];
+                let r = enumerate(inst, &mut count, devs.as_mut_ptr());
+                if r == 0 || r == 5 {
+                    for d in devs.iter().take(count as usize) {
+                        let mut props: VkPhysicalDeviceProperties = std::mem::zeroed();
+                        get_props(*d, &mut props);
+                        let len = props
+                            .device_name
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(props.device_name.len());
+                        let name = String::from_utf8_lossy(&props.device_name[..len]).to_string();
+                        if !name.is_empty() {
+                            out.push(name);
+                        }
+                    }
+                }
+                destroy(inst, null());
+            }
+            FreeLibrary(lib);
+            out
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod vk {
+    pub fn device_names() -> Vec<String> {
+        Vec::new()
+    }
+}
 
 fn hidden_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -141,6 +299,33 @@ pub fn system_info(model_dir: &Path, output_dir: &Path) -> SystemInfo {
     };
     if gpus.is_empty() {
         gpus = query_adapters_registry();
+    }
+    // Re-index by the real Vulkan device order (what `-g N` expects) and borrow VRAM
+    // figures from the name-matched nvidia-smi / registry entry (integrated GPUs have
+    // none, so they stay at 0 and won't be mistaken for a discrete card).
+    let vk_names = vk::device_names();
+    if !vk_names.is_empty() {
+        let mut listed = Vec::with_capacity(vk_names.len());
+        for (i, name) in vk_names.iter().enumerate() {
+            let lower = name.to_lowercase();
+            let hit = gpus
+                .iter()
+                .find(|g| g.name.to_lowercase() == lower)
+                .or_else(|| {
+                    gpus.iter().find(|g| {
+                        let gl = g.name.to_lowercase();
+                        !gl.is_empty() && (lower.contains(&gl) || gl.contains(&lower))
+                    })
+                });
+            listed.push(GpuInfo {
+                index: i as i32,
+                name: name.clone(),
+                vram_total_mib: hit.map(|g| g.vram_total_mib).unwrap_or(0),
+                vram_free_mib: hit.map(|g| g.vram_free_mib).unwrap_or(0),
+                source: "vulkan".into(),
+            });
+        }
+        gpus = listed;
     }
     let model_free = winutil::disk_free(model_dir)
         .map(|(f, _)| f)

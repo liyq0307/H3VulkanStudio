@@ -43,7 +43,8 @@
       "../models/h3/audio_vae/说明.txt": "models/h3/audio_vae/说明.txt",
       "../models/h3/transformer/说明.txt": "models/h3/transformer/说明.txt",
       "../runtime/README.txt": "runtime/README.txt",
-      "../outputs/README.txt": "outputs/README.txt"
+      "../outputs/README.txt": "outputs/README.txt",
+      "../tmp/README.txt": "tmp/README.txt"
     },
     "icon": [
       "icons/32x32.png",

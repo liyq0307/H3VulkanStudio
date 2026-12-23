@@ -9,5 +9,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../models/h3/transformer/说明.txt");
     println!("cargo:rerun-if-changed=../runtime/README.txt");
     println!("cargo:rerun-if-changed=../outputs/README.txt");
+    println!("cargo:rerun-if-changed=../tmp/README.txt");
     tauri_build::build()
 }

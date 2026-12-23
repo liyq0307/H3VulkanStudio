@@ -77,6 +77,46 @@
   const VID_EXT = ['webm', 'mkv'];
   const AUD_EXT = ['wav'];
 
+  // 官方 README「磁盘流式权重加载」的 RAM / VRAM 预算表（MiB）：显存小的卡用这组预算
+  // 会走磁盘分页（权重不常驻显存），避免把显存吃满后 vkAllocateMemory 失败。
+  const BUDGET_TABLE = [
+    { w: 640, h: 352, f: 56, ram: 1408, vram: 1408 },
+    { w: 640, h: 352, f: 124, ram: 1408, vram: 2304 },
+    { w: 640, h: 352, f: 243, ram: 1408, vram: 3712 },
+    { w: 832, h: 480, f: 56, ram: 1408, vram: 2048 },
+    { w: 832, h: 480, f: 124, ram: 1408, vram: 3584 },
+    { w: 832, h: 480, f: 243, ram: 1408, vram: 5760 },
+    { w: 1024, h: 1024, f: 124, ram: 1664, vram: 7424 },
+    { w: 1280, h: 736, f: 56, ram: 1664, vram: 3584 },
+    { w: 1280, h: 736, f: 124, ram: 1664, vram: 6784 },
+    { w: 1280, h: 736, f: 243, ram: 1664, vram: 12416 },
+    { w: 1920, h: 1088, f: 56, ram: 3072, vram: 6784 },
+    { w: 1920, h: 1088, f: 124, ram: 3200, vram: 13952 },
+    { w: 1920, h: 1088, f: 243, ram: 3200, vram: 26496 }
+  ];
+  function roundUp128(v) { return Math.max(128, Math.ceil(v / 128) * 128); }
+  // 按分辨率与帧数给出建议预算：表内精确命中直接用表格；否则按「像素×帧数」比例从最接近的一行估算并向上取整。
+  function suggestBudgets(w, h, frames) {
+    w = Math.max(32, Number(w) || 832); h = Math.max(32, Number(h) || 480); frames = Math.max(1, Number(frames) || 124);
+    const hit = BUDGET_TABLE.find(function (r) { return r.w === w && r.h === h && r.f === frames; });
+    if (hit) return { ram: hit.ram, vram: hit.vram, exact: true };
+    const proxy = w * h * frames;
+    let best = BUDGET_TABLE[0], bestDiff = Infinity;
+    BUDGET_TABLE.forEach(function (r) {
+      const d = Math.abs(Math.log(proxy / (r.w * r.h * r.f)));
+      if (d < bestDiff) { bestDiff = d; best = r; }
+    });
+    const k = proxy / (best.w * best.h * best.f);
+    return { ram: Math.max(1408, roundUp128(best.ram * k)), vram: Math.max(1408, roundUp128(best.vram * k)), exact: false };
+  }
+  // 硬件栏/状态栏展示用的主显卡：取显存最大的那张（核显共享内存，不参与比较）
+  function primaryGpu() {
+    const gpus = (S.system && S.system.gpus) || [];
+    let best = null;
+    gpus.forEach(function (g) { if (!best || (Number(g.vramTotalMib) || 0) > (Number(best.vramTotalMib) || 0)) best = g; });
+    return best || gpus[0] || null;
+  }
+
   // ------------------------------------------------------------------ state
   function defaultForm() {
     return {
@@ -309,13 +349,8 @@
       const gb = g.vramTotalMib > 0 ? ` · ${(g.vramTotalMib / 1024).toFixed(1)} GB` : '';
       opts += `<option value="${g.index}">GPU ${g.index} · ${escHtml(g.name || '未知设备')}${gb}</option>`;
     });
-    for (let i = 0; i < 4; i++) if (!seen[i]) opts += `<option value="${i}">GPU ${i}（Vulkan 设备序号）</option>`;
     sel.innerHTML = opts;
-    if (String(S.form.gpu) === '-1' || seen[S.form.gpu]) {
-      sel.value = String(S.form.gpu);
-    } else {
-      sel.value = String(S.form.gpu); // may select the manual index option
-    }
+    sel.value = String(S.form.gpu);
   }
 
   const ROUGH_HINTS = [
@@ -618,7 +653,7 @@
     if (scMT) scMT.textContent = md.complete ? ('模型就绪 · ' + (md.sizeGib || 0).toFixed(1) + ' GiB') : (md.exists ? '模型不完整' : '模型未找到');
 
     const gpus = sys.gpus || [];
-    const g = gpus[0];
+    const g = primaryGpu();
     $('#sb-gpu-text').textContent = g ? `${g.name}${g.vramTotalMib > 0 ? ' · ' + (g.vramFreeMib / 1024).toFixed(1) + '/' + (g.vramTotalMib / 1024).toFixed(1) + ' GB' : ''}` : '未检测到 GPU';
     const ramTot = sys.ramTotalMib || 0, ramFree = sys.ramFreeMib || 0;
     $('#sb-ram-meter').style.width = ramTot > 0 ? Math.min(100, Math.round((1 - ramFree / ramTot) * 100)) + '%' : '0%';
@@ -836,13 +871,73 @@
   }
 
   // ------------------------------------------------------------------- actions
+  function fmtLongDur(sec) {
+    if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + ' 分钟';
+    const h = sec / 3600;
+    return (h >= 10 ? Math.round(h) : h.toFixed(1)) + ' 小时';
+  }
+  // 小显存磁盘分页的长任务二次确认；返回 Promise<boolean>
+  function confirmSlowRun(estSec, params, vramTotal) {
+    return new Promise(function (resolve) {
+      let settled = false;
+      function done(v) { if (settled) return; settled = true; closeModal(); resolve(v); }
+      const sugStep = 1050 * (640 * 352 * 56) / (832 * 480 * 124);
+      const sugSec = sugStep * 5 + 1650; // 640×352 / 56 帧 / 6 步
+      openModal({
+        title: '小显存磁盘分页：这次生成会很慢', icon: 'clock',
+        body: `<p>当前显卡可用显存约 <b>${(vramTotal / 1024).toFixed(1)} GB</b>，引擎需要把权重分页到磁盘，按实测速度估算：</p>
+          <p>当前设置 <b>${params.width}×${params.height} · ${params.frames} 帧 · ${params.steps} 步</b> 预计约 <b>${fmtLongDur(estSec)}</b>。</p>
+          <p>建议改为 <b>640×352、56 帧、6～12 步</b>（约 ${fmtLongDur(sugSec)} 起，步数越高越久），并保持电源接通。运行期间应用会自动阻止系统自动睡眠；但请不要合盖或手动让电脑睡眠，否则 Vulkan 上下文会丢失、任务必然失败。</p>`,
+        foot: `<button class="btn ghost" data-modal-close type="button">取消，改参数</button><button class="btn primary" id="dlg-slow-go" type="button">仍然开始</button>`,
+        onMount: function (root) {
+          $$('[data-modal-close]', root).forEach(function (b) { b.addEventListener('click', function () { done(false); }); });
+          const g = $('#dlg-slow-go', root);
+          if (g) g.addEventListener('click', function () { done(true); });
+        }
+      });
+    });
+  }
+
   async function startRun() {
     if (S.run && S.run.status === 'running') { await cancelRun(); return; }
-    const params = buildParams();
+    let params = buildParams();
+    // 小显存卡（总显存 ≤ 8 GiB）且用户没手填预算时，自动按引擎 README 的磁盘流式预算表填好，
+    // 避免「自动预算」把显存吃满导致 vkAllocateMemory failed。
+    if (!params.ramBudget || !params.vramBudget) {
+      const sysG = (S.system && S.system.gpus) || [];
+      let pg = null;
+      if (params.gpu >= 0) pg = sysG.find(function (x) { return x.index === params.gpu; });
+      if (!pg) pg = primaryGpu();
+      const vramTotal = pg ? (pg.vramTotalMib || 0) : 0;
+      if (vramTotal > 0 && vramTotal <= 8192) {
+        const sb = suggestBudgets(params.width, params.height, params.frames);
+        if (!S.form.ramBudget) S.form.ramBudget = sb.ram;
+        if (!S.form.vramBudget) S.form.vramBudget = sb.vram;
+        setIfNotFocused('#f-ram', S.form.ramBudget);
+        setIfNotFocused('#f-vram', S.form.vramBudget);
+        syncAdvancedUI();
+        params = buildParams();
+        toast(`检测到 ${(vramTotal / 1024).toFixed(0)} GB 小显存，已自动按官方磁盘流式预算表填入：RAM ${sb.ram} / VRAM ${sb.vram} MiB`, 'info', 5000);
+      }
+    }
     if (!params.prompt.trim() && params.mode !== 'fl2va') {
       toast('请先填写提示词', 'warn');
       $('#prompt').focus();
       return;
+    }
+    // 小显存卡只能走磁盘分页，速度按实测（GTX 1060 6GB @832×480×124：约 1050 s/步）估算，
+    // 超过 2 小时先确认一次，避免用户挂机一整夜还以为卡住了。
+    {
+      const selGpu = (params.gpu >= 0 ? ((S.system && S.system.gpus) || []).find(function (x) { return x.index === params.gpu; }) : null) || primaryGpu();
+      const vramTotal = selGpu ? (selGpu.vramTotalMib || 0) : 0;
+      if (vramTotal > 0 && vramTotal <= 8192) {
+        const stepSec = 1050 * (params.width * params.height * params.frames) / (832 * 480 * 124);
+        const estSec = stepSec * Math.max(1, params.steps - 1) + 1650;
+        if (estSec >= 7200) {
+          const go = await confirmSlowRun(estSec, params, vramTotal);
+          if (!go) return;
+        }
+      }
     }
     const btn = $('#btn-run');
     btn.disabled = true;
@@ -1144,6 +1239,14 @@
     { id: 'full', rank: 3, parts: ['full'], sizeGib: 206, name: '完整模型', short: '整个 h3 目录', desc: '不想挑模块、要全部文件（含所有调制库与附属文件）时选它：比上一档多约 5 GB，适合一次到位的机器。' }
   ];
   function tierOf(id) { return MODEL_TIERS.find(function (t) { return t.id === id; }) || MODEL_TIERS[0]; }
+  // 本地权重是否已满足某档位（按已具备的工作流能力判断；full 以三大工作流齐全为准）
+  function tierSatisfied(id) {
+    const c = capsOf(S.runtime);
+    if (id === 't2va') return c.t2va;
+    if (id === 't2va_fl2va') return c.fl2va;
+    if (id === 't2va_fl2va_ref2va' || id === 'full') return c.ref2va && c.refVideo;
+    return false;
+  }
 
   // 说明：h3-ncnn-vulkan 引擎只支持原版 BF16 的 ncnn 权重，社区的 INT8 / W4A8 等量化版本
   // 是 ComfyUI 的 safetensors 格式，本程序无法加载，因此这里只推荐、下载原版 BF16 档位。
@@ -1242,7 +1345,11 @@
     let shortfall = 0;
     if (diskFree > 0) {
       if (needOf(finalId) + RESERVE <= diskFree) {
-        reasons.push(`模型盘可用 ${diskFree.toFixed(1)} GiB：推荐包需约 ${tierOf(finalId).sizeGib} GB${haveGib > 0 ? `（已下载 ${haveGib.toFixed(1)} GiB，还需约 ${needOf(finalId).toFixed(0)} GB）` : ''}，并留出 ${RESERVE} GiB 余量，空间充足。`);
+        const needFinal = needOf(finalId);
+        const haveTxt = haveGib > 0
+          ? (needFinal < 1 ? `（本地已下载 ${haveGib.toFixed(1)} GiB，权重已齐备）` : `（已下载 ${haveGib.toFixed(1)} GiB，还需约 ${needFinal.toFixed(0)} GB）`)
+          : '';
+        reasons.push(`模型盘可用 ${diskFree.toFixed(1)} GiB：推荐包需约 ${tierOf(finalId).sizeGib} GB${haveTxt}，并留出 ${RESERVE} GiB 余量，空间充足。`);
       } else {
         const order = ['full', 't2va_fl2va_ref2va', 't2va_fl2va', 't2va'];
         const fit = order.find(function (id) {
@@ -1270,7 +1377,8 @@
       vramGb: vramGb, ramGb: ramGb, diskFree: diskFree, haveGib: haveGib,
       gpuName: g ? g.name : '',
       reasons: reasons, warns: warns, shortfall: shortfall, lowSpec: lowSpec,
-      ready: !!md.complete
+      ready: !!md.complete,
+      satisfied: tierSatisfied(finalId)
     };
   }
 
@@ -1375,22 +1483,35 @@
       </div>`;
     })() : '';
 
-    const recCard = `<div class="card rec-card">
+    // 推荐的档位本地已经齐备（例如 T2VA 已装好）时，不再催用户下载，改为「去创作台生成」；
+    // 已装了一部分、硬件建议更高档位时，只提示补充下载剩余体积。
+    const recOk = plan.satisfied;
+    const recNeed = Math.max(0, Math.round(plan.tier.sizeGib - plan.haveGib));
+    const recPill = recOk
+      ? `<span class="state-pill ok">${icon('check')} 已安装 · 可直接生成</span>`
+      : (plan.shortfall > 0
+        ? `<span class="state-pill mid">${icon('alert')} 磁盘空间不足</span>`
+        : (plan.lowSpec ? `<span class="state-pill mid">${icon('alert')} 低于官方建议配置</span>` : `<span class="state-pill ok">${icon('check')} 匹配当前硬件</span>`));
+    const recActs = recOk
+      ? `<button class="btn primary" data-act="goto-studio" type="button">${icon('play')} 去创作台生成</button>`
+      : (plan.ready
+        ? `<button class="btn primary" data-act="dl-model" data-kind="${escAttr(mdT.kind)}" data-tier="${escAttr(mdT.tier)}" data-label="${escAttr(mdT.label)}" type="button" ${mdActive ? 'disabled' : ''}>${icon('download')} ${mdActive ? '正在下载…' : '补充下载'} ${escHtml(mdT.label)}（还需约 ${recNeed} GB）</button>
+           <button class="btn ghost" data-act="copy-guide" type="button" title="复制适用于命令行的下载命令">${icon('copy')} 复制命令</button>`
+        : mdBtnHtml);
+    const recCard = `<div class="card rec-card ${recOk ? 'is-ready' : ''}">
       <div class="card-head">
         <div class="card-title">${icon('sparkles')} 为你推荐 <span class="en">RECOMMENDED</span></div>
-        ${plan.ready
-          ? `<span class="state-pill ok">${icon('check')} 当前已完整可用</span>`
-          : (plan.shortfall > 0
-            ? `<span class="state-pill mid">${icon('alert')} 磁盘空间不足</span>`
-            : (plan.lowSpec ? `<span class="state-pill mid">${icon('alert')} 低于官方建议配置</span>` : `<span class="state-pill ok">${icon('check')} 匹配当前硬件</span>`))}
+        ${recPill}
       </div>
       <div class="rec-hero">
-        <div class="rec-badge">${icon('download')}</div>
+        <div class="rec-badge">${icon(recOk ? 'check' : 'download')}</div>
         <div class="rec-main">
-          <div class="rec-name">${escHtml(plan.tier.name)} <span class="rec-size">约 ${plan.tier.sizeGib} GB</span></div>
-          <div class="hint">${escHtml(plan.tier.short)} · 包含 ${plan.tier.parts.map(function (p) { return p === 'full' ? '完整 h3 目录' : p.toUpperCase(); }).join(' + ')}</div>
+          <div class="rec-name">${escHtml(plan.tier.name)} <span class="rec-size">${recOk ? '已安装 · ' + Number(plan.haveGib).toFixed(1) + ' GiB' : '约 ' + plan.tier.sizeGib + ' GB'}</span></div>
+          <div class="hint">${recOk
+            ? escHtml(plan.tier.short) + ' · 本地权重已齐备，可直接开始生成；如需更多工作流，可在下方「下载模型」里补充。'
+            : escHtml(plan.tier.short) + ' · 包含 ' + plan.tier.parts.map(function (p) { return p === 'full' ? '完整 h3 目录' : p.toUpperCase(); }).join(' + ')}</div>
         </div>
-        <div class="rec-acts">${mdBtnHtml}</div>
+        <div class="rec-acts">${recActs}</div>
       </div>
       <div class="rec-chips">${hwChips.join('')}</div>
       <ul class="rec-reasons">${plan.reasons.map(function (r) { return `<li>${icon('check')}<span>${escHtml(r)}</span></li>`; }).join('')}</ul>
@@ -1411,16 +1532,20 @@
         <div class="hint" style="margin-bottom:9px">在 h3-ncnn-vulkan.exe 所在目录打开终端（PowerShell / bash），命令已按你的模型根目录 <code>${escHtml(modelsRootDir())}</code> 生成，可直接粘贴执行。${S.guideTab === 'hf' ? '需先安装：pip install -U "huggingface_hub[cli]"' : '需先安装：pip install -U modelscope'}</div>
         ${items.map(function (it) {
           const isRec = it.id === plan.id;
+          const have = tierSatisfied(it.id);
           const need = Math.max(0, it.sizeGib - plan.haveGib);
-          const noRoom = plan.diskFree > 0 && need + RESERVE > plan.diskFree;
-          const tags = (isRec && !noRoom ? `<span class="rec-tag">${icon('sparkles')} 推荐</span>` : '')
-            + (noRoom ? `<span class="rec-tag warn">${icon('alert')} 空间不足</span>` : '')
-            + (it.rank > plan.tier.rank && !noRoom ? `<span class="rec-tag dim">超出当前硬件建议</span>` : '');
-          return `<div class="cmd-item ${isRec ? 'is-rec' : ''} ${noRoom ? 'no-room' : ''}">
+          const noRoom = !have && plan.diskFree > 0 && need + RESERVE > plan.diskFree;
+          const tags = (have ? `<span class="rec-tag ok">${icon('check')} 已安装</span>` : '')
+            + (!have && isRec && !noRoom ? `<span class="rec-tag">${icon('sparkles')} 推荐</span>` : '')
+            + (!have && noRoom ? `<span class="rec-tag warn">${icon('alert')} 空间不足</span>` : '')
+            + (!have && it.rank > plan.tier.rank && !noRoom ? `<span class="rec-tag dim">超出当前硬件建议</span>` : '');
+          return `<div class="cmd-item ${isRec && !have ? 'is-rec' : ''} ${noRoom ? 'no-room' : ''} ${have ? 'is-have' : ''}">
             <div class="cmd-item-head">
               <div class="cmd-item-title"><b>${escHtml(it.title)}</b>${tags}</div>
               <div class="cmd-item-btns">
-                <button class="mini-btn cmd-dl" data-act="dl-model" data-kind="ncnn" data-tier="${escAttr(it.id)}" data-label="${escAttr(it.title)}" type="button" ${mdActive ? 'disabled' : ''}>${icon('download')} ${mdActive ? '下载中…' : '直接下载'}</button>
+                ${have
+                  ? `<span class="mini-btn installed-tag" title="本地已具备该档位所需的权重">${icon('check')} 已下载</span>`
+                  : `<button class="mini-btn cmd-dl" data-act="dl-model" data-kind="ncnn" data-tier="${escAttr(it.id)}" data-label="${escAttr(it.title)}" type="button" ${mdActive ? 'disabled' : ''}>${icon('download')} ${mdActive ? '下载中…' : '直接下载'}</button>`}
                 <button class="mini-btn" data-copy="${escAttr(it.cmd)}" data-copy-label="已复制下载命令（${escAttr(it.title)}）" type="button">${icon('copy')} 复制命令</button>
               </div>
             </div>
@@ -1504,7 +1629,7 @@
       <div class="hw-name">${icon('hard-drive')} 磁盘空间</div>
       <div class="hw-line"><span>模型盘可用</span><span>${(sys.modelDiskFreeGib != null ? sys.modelDiskFreeGib : 0).toFixed(1)} GiB</span></div>
       <div class="hw-line"><span>输出盘可用</span><span>${(sys.outputDiskFreeGib != null ? sys.outputDiskFreeGib : 0).toFixed(1)} GiB</span></div>
-      <div class="hw-line"><span>权重分页临时目录</span><span>${(S.settings && S.settings.tmpDir) ? escHtml(baseName(S.settings.tmpDir)) : '系统默认'}</span></div>
+      <div class="hw-line"><span>权重分页临时目录</span><span>${(S.settings && S.settings.tmpDir) ? escHtml(baseName(S.settings.tmpDir)) : '程序目录\\tmp（默认）'}</span></div>
     </div>`);
 
     const hwCard = `<div class="card">
@@ -1914,6 +2039,7 @@
       if (act === 'dl-model') { startModelDownload(actEl.dataset.kind || 'ncnn', actEl.dataset.tier || '', actEl.dataset.label || ''); return; }
       if (act === 'cancel-model-dl') { invoke('cancel_model_download').then(function () { toast('正在取消下载，已下载的部分会保留…', 'info'); }).catch(function (e) { toast(errText(e), 'err'); }); return; }
       if (act === 'close-model-dl') { S.modelDl = null; if (S.page === 'models') renderModels(); return; }
+      if (act === 'goto-studio') { switchPage('studio'); return; }
       if (act === 'goto-settings') {
         const sel = actEl.dataset.focus || '';
         switchPage('settings');
@@ -2224,17 +2350,12 @@
     $('#btn-auto-budget').addEventListener('click', async function () {
       const sys = S.system;
       if (!sys) { toast('还没有系统信息，请稍候', 'warn'); return; }
-      const gpus = sys.gpus || [];
-      let g = null;
-      if (Number(S.form.gpu) >= 0) g = gpus.find(function (x) { return x.index === Number(S.form.gpu); });
-      if (!g) g = gpus.find(function (x) { return (x.vramFreeMib || 0) > 0; }) || gpus[0];
-      const vramFree = g ? (g.vramFreeMib || 0) : 0;
-      const ramFree = sys.ramFreeMib || 0;
-      if (vramFree <= 0) { toast('未读取到空闲显存（nvidia-smi 不可用时可能为 0）', 'warn'); return; }
-      S.form.vramBudget = Math.max(0, Math.floor((vramFree - 512) / 128) * 128);
-      S.form.ramBudget = Math.max(4096, Math.floor((ramFree - 4096) / 128) * 128);
+      const f = S.form;
+      const sb = suggestBudgets(f.width, f.height, f.frames);
+      f.vramBudget = sb.vram;
+      f.ramBudget = sb.ram;
       syncAdvancedUI(); schedulePreview();
-      toast(`已填入建议预算：VRAM ${S.form.vramBudget} MiB · RAM ${S.form.ramBudget} MiB`, 'ok');
+      toast(`已按住 README 磁盘流式预算表填入：VRAM ${sb.vram} MiB · RAM ${sb.ram} MiB${sb.exact ? '' : '（按分辨率与帧数估算）'}`, 'ok', 5000);
     });
     $('#btn-add-lora').addEventListener('click', async function () {
       let paths = [];

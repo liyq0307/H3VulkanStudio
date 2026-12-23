@@ -668,6 +668,11 @@ input[type=range]:disabled { opacity: 0.35; }
 .cmd-item-head .rec-tag.warn { color: #2a1a00; }
 .rec-tag.dim { color: var(--text-3); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); font-weight: 500; box-shadow: none; }
 .cmd-item-head .rec-tag.dim { color: var(--text-3); }
+.rec-tag.ok { color: #052e1f; background: linear-gradient(135deg, #6ee7b7, #34d399); box-shadow: none; }
+.cmd-item-head .rec-tag.ok { color: #052e1f; }
+.cmd-item.is-have { opacity: 0.82; }
+.cmd-item.is-have .cmd-item-desc { color: var(--text-3); }
+.mini-btn.installed-tag, .mini-btn.installed-tag:hover { cursor: default; color: var(--good); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
 .rec-card { position: relative; overflow: hidden; border-color: color-mix(in srgb, var(--accent-2) 34%, transparent);
   background: radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--accent-1) 17%, transparent), transparent 56%),
     radial-gradient(110% 150% at 100% 10%, color-mix(in srgb, var(--accent-3) 13%, transparent), transparent 56%),

@@ -113,9 +113,9 @@ H3NcnnVulkanStudio/
 │     ├─ commands.rs         暴露给前端的 Tauri 命令
 │     ├─ cli.rs              CLI 参数构建、校验、Windows 引号规则 + 单元测试
 │     ├─ runner.rs           任务生命周期：准备输出、启动、等进程、日志解析、进度、取消
-│     ├─ winutil.rs          Win32 封装：CreateProcessA(UTF-8 命令行)、Job Object、短路径、内存/磁盘
+│     ├─ winutil.rs          Win32 封装：CreateProcessW(宽字符命令行)、Job Object、短路径、内存/磁盘
 │     ├─ settings.rs         设置读写、exe 自动探测、模型子目录体检与能力矩阵、ASCII 路径
-│     ├─ gpu.rs              nvidia-smi / 注册表 / WMI 显卡与显存查询
+│     ├─ gpu.rs              Vulkan 设备枚举（-g 序号）/ nvidia-smi / 注册表显卡与显存查询
 │     ├─ history.rs          history.json 原子写入
 │     ├─ installer.rs        运行时 zip 流式下载、安全解压、自动定位 exe
 │     └─ model_dl.rs         原版 BF16 模型应用内直接下载（多源清单、Range 续传、取消、磁盘检查）
@@ -125,9 +125,12 @@ H3NcnnVulkanStudio/
 
 ### 关键实现细节
 
-- **UTF-8 命令行**：`h3-ncnn-vulkan` 的 `main()` 直接把 argv 当 UTF-8 读，而中文 Windows 的 ANSI 代码页是 GBK。后端不用 `Command`，而是用 `CreateProcessA` 直接传入 UTF-8 编码的 `lpCommandLine`，中文提示词不会乱码。
+- **宽字符命令行**：`h3-ncnn-vulkan` 的 `main()` 直接把 argv 当 UTF-8 读，而中文 Windows 的 ANSI 代码页是 GBK。后端用 `CreateProcessW` 传入宽字符命令行（路径统一转短路径 ASCII 以兼容引擎），中文提示词与含空格路径都不会乱码或错位。
 - **日志文件重定向**：子进程 stdout/stderr 写入 `logs/<时间戳>.log`，前端按字节偏移增量拉取，兼顾大日志与实时性；stdin 绑定 `NUL`。
 - **Job Object**：子进程加入带 `KILL_ON_JOB_CLOSE` 的作业对象，取消任务、关闭窗口或应用异常退出时不会残留 GPU 进程。
+- **分页工作集裁剪**：磁盘分页模式下引擎会把数十 GiB 的权重临时文件整块 `mmap` 进内存，脏页写完前一直计入进程工作集，会把物理内存吃满。运行期间 waiter 线程每 2 秒调用 `SetProcessWorkingSetSize(-1, -1)` 裁剪子进程工作集，把已读/已写页转入系统文件缓存（standby，可随时回收），实测工作集稳定在 1 GiB 内、不再把内存撑爆。
+- **运行期间阻止自动睡眠**：waiter 线程用 `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` 防止系统自动睡眠（分页模式下生成可能十余小时，睡眠唤醒后 Vulkan 上下文丢失会导致 `vkQueueSubmit/vkWaitForFences failed -4`）；合盖/手动睡眠仍由系统电源设置决定。
+- **小显存慢任务确认**：当选中显卡总显存 ≤ 8 GiB 且估算耗时超过 2 小时，开始前弹窗给出估算时长与建议参数（如 640×352 / 56 帧 / 6–12 步），避免挂机一整夜。
 - **进度解析**：按 `canvas / packed rows / DiT i/N / DiT total` 权重映射到 0–100%，并驱动圆环进度与阶段文案。
 - **输出防覆盖**：同名输出自动追加 `-2`、`-3` 后缀；用户自己写的 `.webm` / `.mkv` 扩展名会被规范化，不会出现双扩展名。
 - **命令预览**：正式运行前可用 `preview_command` 查看将执行的具体命令行，便于与官方 README 对照。
@@ -141,6 +144,7 @@ H3NcnnVulkanStudio/
 | 模型 | `<程序目录>\models\h3\`（含 processor / text_encoder / vae / audio_vae / transformer 五个子目录；项目根 `models` 是唯一骨架源，打包直接引用并分发到程序目录，启动时也会自动预建） |
 | 运行时 | `<程序目录>\runtime\`（「下载运行时」的默认解压位置，与 exe 自动探测顺序一致；安装包自带骨架目录） |
 | 输出 | `<程序目录>\outputs\`（安装包自带骨架目录） |
+| 权重分页临时目录 | `<程序目录>\tmp\`（`H3_WEIGHT_TMPDIR` 默认值，安装包自带骨架目录；分页时可能写入数十 GiB，生成结束自动清理，可在设置里改） |
 
 以上路径都可以在 **设置** 页里覆盖（输出目录、运行时路径、模型目录）。设置页还提供"打开输出目录""定位日志"等快捷入口。
 
@@ -169,7 +173,7 @@ H3NcnnVulkanStudio/
 | LoRA | `--lora PATH`（可重复）+ `--lora-scale S` | |
 | 文档 / 画质模式 | `--rough-mode 0..3` | 0 关闭；越高越省显存 |
 | KV 缓存上限 | `--kv-cache-mib N` | 默认 6144 |
-| 预算 | `--ram-budget N` / `--vram-budget N` | 0 = 自动 |
+| 预算 | `--ram-budget N` / `--vram-budget N` | 0 = 自动；总显存 ≤ 8 GB 时界面会按官方 README「磁盘权重流式」预算表自动填入（如 640×352/124 帧 → RAM 1408 / VRAM 2304 MiB） |
 | 调制缓存 | `--bake-modulations none\|video\|audio\|both` | |
 | 估算 | `--estimate-memory` | 只报告预算不推理 |
 
@@ -179,7 +183,7 @@ H3NcnnVulkanStudio/
 
 ## 已知限制
 
-- 只在 Windows 上验证过（Win32 API 依赖：`CreateProcessA`、Job Object、8.3 短名）。`winutil.rs` 有非 Windows 桩，但未测试。
+- 只在 Windows 上验证过（Win32 API 依赖：`CreateProcessW`、Job Object、8.3 短名，以及动态加载 `vulkan-1.dll` 枚举设备；缺少 Vulkan 时报错回退到 nvidia-smi/注册表顺序）。`winutil.rs` 有非 Windows 桩，但未测试。
 - 打包只到 `cargo build --release`，尚未生成 NSIS / MSI 安装包（可自行 `cargo install tauri-cli` 后 `cargo tauri build`）。
 - 运行时下载只拉取 Windows x64 包；其他平台请手动配置 `exePath`。
 - 界面验收使用 Edge headless 在 mock 模式下截图完成；尚未连接真实模型跑通出片（体积约 128–206 GB）。
