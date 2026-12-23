@@ -2,7 +2,8 @@ name: Build & Package
 
 on:
   push:
-    tags: ["v*"]
+    branches: ["**"]
+    tags: ["v*", "[0-9]*"]
   workflow_dispatch:
 
 jobs:
@@ -37,8 +38,8 @@ jobs:
           $stage = "portable/H3Studio"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "$rel/h3-studio.exe" $stage/
-          # 打包时自带默认存储骨架（models/runtime/outputs），资源已由 tauri build 复制到 exe 旁
-          foreach ($d in "models", "runtime", "outputs") {
+          # 打包时自带默认存储骨架（models/tmp/runtime/outputs），资源已由 tauri build 复制到 exe 旁
+          foreach ($d in "models", "runtime", "outputs", "tmp") {
             if (Test-Path "$rel/$d") { Copy-Item -Recurse "$rel/$d" $stage/ }
           }
           Compress-Archive -Path "portable/H3Studio/*" -DestinationPath "portable/H3Studio-portable-windows-x64.zip" -Force
